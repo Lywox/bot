@@ -1,0 +1,574 @@
+{
+  "name": "Telegram Weather and Currency",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "aa98f304-03c8-4b30-9ae1-000000000002",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        320
+      ],
+      "webhookId": "aa98f304-03c8-4b30-9ae1-000000000001"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const message = $json.message;\nconst chatId = message.chat.id;\nconst text = (message.text ?? '').trim();\nconst [, rawCommand = '', rawArgs = ''] =\n  text.match(/^\\/([a-z][a-z0-9_]*)(?:@[a-z0-9_]+)?(?:\\s+([\\s\\S]*))?$/i) ?? [];\nconst command = rawCommand.toLowerCase();\nconst args = rawArgs.trim().replace(/\\s+/gu, ' ');\nconst help = [\n  '/start — Say hello',\n  '/help — Show available commands',\n  '/weather Baku — Current temperature, wind and conditions',\n  '/forecast Baku — Three-day forecast',\n  '/rate USD AZN — Exchange rate and update date',\n].join('\\n');\n\nconst reply = (text) => ({json: {route: 'reply', chatId, text}});\nif (command === 'start') return reply('Hi! I can check the weather and exchange rates.\\n\\n' + help);\nif (command === 'help') return reply(help);\nif (command === 'rate') {\n  const codes = args.split(' ');\n  if (codes.length !== 2 || !codes.every((code) => /^[a-z]{3}$/i.test(code))) {\n    return reply('Usage: /rate USD AZN');\n  }\n  return {json: {route: 'rate', chatId, base: codes[0].toUpperCase(), quote: codes[1].toUpperCase()}};\n}\nif (command === 'weather' || command === 'forecast') {\n  const [city, countryCode, ...extra] = args.split(',').map((part) => part.trim());\n  if (city.length < 2 || city.length > 100 || !/\\p{L}/u.test(city) ||\n      extra.length || (countryCode !== undefined && !/^[a-z]{2}$/i.test(countryCode))) {\n    return reply('Usage: /' + command + ' Baku');\n  }\n  return {json: {route: 'weather', command, chatId, city, countryCode: countryCode?.toUpperCase() ?? ''}};\n}\nreturn reply('Try /weather Baku or /rate USD AZN. Send /help for all commands.');"
+      },
+      "id": "aa98f304-03c8-4b30-9ae1-000000000003",
+      "name": "Parse and Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "aa98f304-03c8-4b30-9ae1-000000000004",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "reply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reply"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "aa98f304-03c8-4b30-9ae1-000000000005",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "weather",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "weather"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "aa98f304-03c8-4b30-9ae1-000000000006",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "rate",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "rate"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "aa98f304-03c8-4b30-9ae1-000000000007",
+      "name": "Route Command",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        440,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://geocoding-api.open-meteo.com/v1/search",
+        "sendQuery": true,
+        "options": {
+          "timeout": 6000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        },
+        "specifyQuery": "json",
+        "jsonQuery": "={{ {name: $json.city, count: 25, language: 'en', format: 'json', ...($json.countryCode ? {countryCode: $json.countryCode} : {})} }}"
+      },
+      "id": "aa98f304-03c8-4b30-9ae1-000000000008",
+      "name": "Geocode City",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        670,
+        320
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const request = $('Parse and Validate').first().json;\nconst serviceError = {json: {status: 'unavailable'}};\nif (!$json || typeof $json !== 'object' || $json.error ||\n    ($json.results !== undefined && !Array.isArray($json.results))) return serviceError;\n\nconst normalize = (value) => value.normalize('NFKD').replace(/\\p{M}/gu, '').toLowerCase()\n  .replace(/[’‘]/gu, \"'\").replace(/\\s+/gu, ' ').trim();\nconst aliases = { 'bakı': 'baku' };\nconst input = normalize(request.city);\nconst acceptedName = Object.hasOwn(aliases, input) ? aliases[input] : input;\nconst results = $json.results ?? [];\nconst match = results.find((place) => typeof place?.name === 'string' &&\n  normalize(place.name) === acceptedName &&\n  (!request.countryCode || place.country_code === request.countryCode));\n\nif (!match && $json.generationtime_ms === undefined && $json.results === undefined) return serviceError;\nif (!match) {\n  const suggestion = results.find((place) => typeof place?.name === 'string' &&\n    (!request.countryCode || place.country_code === request.countryCode));\n  const example = suggestion?.name ?? 'Baku';\n  const qualifier = suggestion && request.countryCode ? ', ' + request.countryCode : '';\n  return {json: {\n    status: 'missing',\n    text: 'City not found. Check the spelling or try /' + request.command + ' ' + example + qualifier + '.',\n  }};\n}\nif (!Number.isFinite(match.latitude) || Math.abs(match.latitude) > 90 ||\n    !Number.isFinite(match.longitude) || Math.abs(match.longitude) > 180 ||\n    typeof match.country !== 'string' || !match.country) return serviceError;\n\nreturn {json: {\n  status: 'found',\n  city: match.name,\n  country: match.country,\n  latitude: match.latitude,\n  longitude: match.longitude,\n  command: request.command,\n}};"
+      },
+      "id": "aa98f304-03c8-4b30-9ae1-000000000009",
+      "name": "Resolve City",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        890,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "aa98f304-03c8-4b30-9ae1-000000000010",
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "found",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "found"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "aa98f304-03c8-4b30-9ae1-000000000011",
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "missing",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "missing"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "aa98f304-03c8-4b30-9ae1-000000000012",
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "unavailable",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "unavailable"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "aa98f304-03c8-4b30-9ae1-000000000013",
+      "name": "Route City Result",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1110,
+        285
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.open-meteo.com/v1/forecast",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "latitude",
+              "value": "={{ $json.latitude }}"
+            },
+            {
+              "name": "longitude",
+              "value": "={{ $json.longitude }}"
+            },
+            {
+              "name": "timezone",
+              "value": "auto"
+            },
+            {
+              "name": "current",
+              "value": "temperature_2m,wind_speed_10m,weather_code"
+            },
+            {
+              "name": "daily",
+              "value": "weather_code,temperature_2m_max,temperature_2m_min"
+            },
+            {
+              "name": "forecast_days",
+              "value": "={{ $json.command === 'forecast' ? 3 : 1 }}"
+            },
+            {
+              "name": "temperature_unit",
+              "value": "celsius"
+            },
+            {
+              "name": "wind_speed_unit",
+              "value": "kmh"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 6000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "aa98f304-03c8-4b30-9ae1-000000000014",
+      "name": "Fetch Weather",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1330,
+        160
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const location = $('Resolve City').first().json;\nconst conditions = {\n  0: 'Clear sky', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast',\n  45: 'Fog', 48: 'Freezing fog',\n  51: 'Light drizzle', 53: 'Moderate drizzle', 55: 'Dense drizzle',\n  56: 'Light freezing drizzle', 57: 'Heavy freezing drizzle',\n  61: 'Light rain', 63: 'Moderate rain', 65: 'Heavy rain',\n  66: 'Light freezing rain', 67: 'Heavy freezing rain',\n  71: 'Light snow', 73: 'Moderate snow', 75: 'Heavy snow', 77: 'Snow grains',\n  80: 'Light rain showers', 81: 'Moderate rain showers', 82: 'Heavy rain showers',\n  85: 'Light snow showers', 86: 'Heavy snow showers', 95: 'Thunderstorm',\n  96: 'Thunderstorm with light hail', 99: 'Thunderstorm with heavy hail',\n};\nconst label = (value) => conditions[value] ?? 'Unknown conditions';\nconst reply = (text) => ({json: {text}});\nconst unavailable = () => reply('Service unavailable, try again later');\nconst place = location.city + ', ' + location.country;\n\nif (location.command === 'forecast') {\n  const daily = $json.daily;\n  if (!daily || !Array.isArray(daily.time) || daily.time.length !== 3) return unavailable();\n  const rows = daily.time.map((date, i) => [\n    date, daily.weather_code?.[i], daily.temperature_2m_min?.[i], daily.temperature_2m_max?.[i],\n  ]);\n  if (rows.some(([day, code, min, max]) =>\n    typeof day !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(day) ||\n    ![code, min, max].every(Number.isFinite))) return unavailable();\n  return reply(['3-day forecast · ' + place,\n    ...rows.map(([day, code, min, max]) => day + ' · ' + label(code) + ' · ' + min + ' to ' + max + ' °C'),\n    'Weather data: Open-Meteo',\n  ].join('\\n'));\n}\n\nconst current = $json.current;\nif (!current || ![current.temperature_2m, current.wind_speed_10m, current.weather_code]\n  .every(Number.isFinite)) return unavailable();\nreturn reply([\n  'Current weather · ' + place,\n  'Conditions: ' + label(current.weather_code),\n  'Temperature: ' + current.temperature_2m + ' °C',\n  'Wind: ' + current.wind_speed_10m + ' km/h',\n  'Weather data: Open-Meteo',\n].join('\\n'));"
+      },
+      "id": "aa98f304-03c8-4b30-9ae1-000000000015",
+      "name": "Format Weather Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1570,
+        150
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://open.er-api.com/v6/latest/USD",
+        "options": {
+          "timeout": 6000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "aa98f304-03c8-4b30-9ae1-000000000016",
+      "name": "Fetch Exchange Rates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        670,
+        575
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const {base, quote} = $('Parse and Validate').first().json;\nconst reply = (text) => ({json: {text}});\nconst unavailable = () => reply('Service unavailable, try again later');\n\nconst rates = $json.rates;\nif ($json.result !== 'success' || $json.base_code !== 'USD' ||\n    !rates || rates.USD !== 1 || !Number.isFinite($json.time_last_update_unix)) {\n  return unavailable();\n}\nconst date = new Date($json.time_last_update_unix * 1000);\nif (!Number.isFinite(date.valueOf()) || date.valueOf() <= 0) return unavailable();\nif (!Object.hasOwn(rates, base) || !Object.hasOwn(rates, quote)) {\n  return reply('Usage: /rate USD AZN\\nUse two supported ISO currency codes, such as USD, AZN or EUR.');\n}\nconst rate = rates[quote] / rates[base];\nif (![rates[quote], rates[base], rate].every((value) => Number.isFinite(value) && value > 0)) {\n  return unavailable();\n}\nconst display = new Intl.NumberFormat('en-US', {maximumSignificantDigits: 8, useGrouping: false}).format(rate);\nreturn reply('1 ' + base + ' = ' + display + ' ' + quote + '\\nUpdated: ' +\n  date.toISOString().slice(0, 10) + ' (UTC)\\nRates by ExchangeRate-API · https://www.exchangerate-api.com');"
+      },
+      "id": "aa98f304-03c8-4b30-9ae1-000000000017",
+      "name": "Format Rate Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        890,
+        555
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return {json: {text: 'Service unavailable, try again later'}};"
+      },
+      "id": "aa98f304-03c8-4b30-9ae1-000000000018",
+      "name": "Service Unavailable",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1330,
+        575
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Parse and Validate').first().json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "aa98f304-03c8-4b30-9ae1-000000000019",
+      "name": "Send Telegram Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1810,
+        320
+      ]
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Parse and Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse and Validate": {
+      "main": [
+        [
+          {
+            "node": "Route Command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Command": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Geocode City",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Exchange Rates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Geocode City": {
+      "main": [
+        [
+          {
+            "node": "Resolve City",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Service Unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve City": {
+      "main": [
+        [
+          {
+            "node": "Route City Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route City Result": {
+      "main": [
+        [
+          {
+            "node": "Fetch Weather",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Telegram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Service Unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Weather": {
+      "main": [
+        [
+          {
+            "node": "Format Weather Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Service Unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Weather Reply": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Exchange Rates": {
+      "main": [
+        [
+          {
+            "node": "Format Rate Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Service Unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Rate Reply": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Service Unavailable": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  },
+  "versionId": "aa98f304-03c8-4b30-9ae1-000000000020"
+}
